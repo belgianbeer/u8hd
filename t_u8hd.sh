@@ -18,7 +18,8 @@
 #	8.	the two bytes that ASCII and the Japanese code sets read
 #		apart,
 #	9.	the range: where the dump begins and where it leaves off,
-#	10.	-h, the help the program prints of itself.
+#	10.	a dump longer than the buffer the program writes through,
+#	11.	-h, the help the program prints of itself.
 #
 #  Run it with "make test", or by hand: sh ./t_u8hd.sh
 #
@@ -414,7 +415,40 @@ else
 fi
 
 #
-#  10.  -h, the help
+#  10.  a dump longer than the buffer the program writes through
+#
+#  The characters of a dump gather in a buffer of their own, 16 kB of them, and
+#  go out that way; the boundary falls in the middle of a dumped line, whose
+#  head has been written before its tail.  The checks above all print less than
+#  one buffer of output and never cross that boundary, so the whole of a file
+#  big enough for ten of them is compared here with its own two halves, written
+#  by two runs and joined: the addresses, the columns and the line feeds of the
+#  one must be those of the other, byte for byte.
+#
+: > "$TMP/long"
+i=0
+while [ $i -lt 2048 ]; do
+	printf '%04d abcdefghij\n' $i >> "$TMP/long"
+	i=$((i + 1))
+done
+env LC_ALL=C $U8HD "$TMP/long" > "$TMP/whole"
+env LC_ALL=C $U8HD "$TMP/long" "+0-+16383" > "$TMP/p1"
+env LC_ALL=C $U8HD "$TMP/long" "+16384-+32767" > "$TMP/p2"
+cat "$TMP/p1" "$TMP/p2" > "$TMP/glue"
+count=$((count + 1))
+if cmp -s "$TMP/whole" "$TMP/glue" &&
+   [ "$(wc -l < "$TMP/whole")" -eq 2048 ]; then
+	echo "ok $count - a dump longer than the output buffer"
+else
+	echo "not ok $count - a dump longer than the output buffer"
+	echo "# --- the whole of the file, against the two halves joined"
+	cmp "$TMP/whole" "$TMP/glue" 2>&1 | sed -e 's/^/#     /'
+	echo "#     $(wc -l < "$TMP/whole") lines of dump, 2048 of them expected"
+	fails=$((fails + 1))
+fi
+
+#
+#  11.  -h, the help
 #
 #  The help goes to the standard output, and comes back with 0: the usage
 #  first, then one line for every option, indented with a tab, then the id

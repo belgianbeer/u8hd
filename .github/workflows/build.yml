@@ -89,7 +89,7 @@ jobs:
           set -e
           #  name the tool that is missing at once, instead of letting every
           #  check fail over a cmp that is not there to be found
-          for tool in cmp grep head sed tr; do
+          for tool in cat cmp grep head sed tr wc; do
             command -v "$tool" > /dev/null || { echo "# $tool is missing"; exit 1; }
           done
           U8HD=./u8hd.exe
@@ -212,6 +212,34 @@ jobs:
           checkit "a range that runs into the end" \
             '00000030                           55 56 57 58 59 5A 0A 0A          UVWXYZ..' \
             $U8HD "$TMP/range" +56-16
+          #  A dump longer than the 16 kB the program gathers before it writes
+          #  crosses that boundary ten times over, and a line of the dump is
+          #  cut in two by it.  Nothing of that shows in the short dumps above,
+          #  so the whole of a long file is compared with its two halves, which
+          #  are written by two runs and joined: the addresses, the columns and
+          #  the line feeds of the one must be those of the other.
+          : > "$TMP/long"
+          i=0
+          while [ $i -lt 2048 ]; do
+            printf '%04d abcdefghij\n' "$i" >> "$TMP/long"
+            i=$((i + 1))
+          done
+          $U8HD "$TMP/long" > "$TMP/whole"
+          $U8HD "$TMP/long" +0-+16383 > "$TMP/p1"
+          $U8HD "$TMP/long" +16384-+32767 > "$TMP/p2"
+          cat "$TMP/p1" "$TMP/p2" > "$TMP/glue"
+          count=$((count + 1))
+          if ! cmp -s "$TMP/glue" "$TMP/whole"; then
+            echo "not ok $count - a dump longer than the output buffer"
+            cmp "$TMP/glue" "$TMP/whole" 2>&1 | sed -e 's/^/#     /'
+            fails=$((fails + 1))
+          elif [ "$(wc -l < "$TMP/whole")" -ne 2048 ]; then
+            echo "not ok $count - a dump longer than the output buffer"
+            echo "#     $(wc -l < "$TMP/whole") lines of dump, 2048 expected"
+            fails=$((fails + 1))
+          else
+            echo "ok $count - a dump longer than the output buffer"
+          fi
           count=$((count + 1))
           if $U8HD -es "$TMP/ascii" > /dev/null 2>&1; then
             echo "not ok $count - -e and -s are not to be mixed"
@@ -284,6 +312,23 @@ jobs:
 
       - name: the zip of the binary
         run: |
+          #  LICENSE comes out of a checkout that Windows made, and there the
+          #  text files carry the CR of that system's line end.  The zip goes
+          #  to every system, and the notice in it is the one that travels
+          #  with the source, so the carriage returns come out before it is
+          #  packed -- and are counted again after it, so that a turn which
+          #  did nothing cannot ride along into the release.  grep is not
+          #  asked whether a CR is left: a pattern of one CR alone answers
+          #  differently from one grep to another.
+          before=$(tr -cd '\r' < dist/LICENSE | wc -c)
+          tr -d '\r' < dist/LICENSE > dist/LICENSE.lf
+          mv dist/LICENSE.lf dist/LICENSE
+          after=$(tr -cd '\r' < dist/LICENSE | wc -c)
+          if [ "$after" -ne 0 ]; then
+            echo "# LICENSE still carries $after CR of Windows" >&2
+            exit 1
+          fi
+          echo "LICENSE: $before CR of them taken out"
           name="u8hd-$GITHUB_REF_NAME-windows-x86_64.zip"
           zip -9 -j "$name" dist/u8hd.exe dist/LICENSE
           unzip -l "$name"

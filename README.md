@@ -175,7 +175,7 @@ with what `jhd` itself prints.
   code page conversion of the system
 - `u8hd.1` — the manual page in English, `u8hd_ja.1` — the same in Japanese
 - `Makefile` — build and install (`PREFIX`, `DESTDIR`, `JAMANSEC` overridable)
-- `t_u8hd.sh` — 44 regression checks in tap format
+- `t_u8hd.sh` — 45 regression checks in tap format
 - `LICENSE` / `README.md`
 
 ## Building
@@ -183,7 +183,7 @@ with what `jhd` itself prints.
 ```sh
 make                            # builds ./u8hd
 make check                      # a syntax check with -Wall -Wextra
-make test                       # the regression tests (44 checks)
+make test                       # the regression tests (45 checks)
 sudo make install               # into /usr/local; PREFIX and DESTDIR are overridable
 man -l ./u8hd.1                 # the English page (BSD man; macOS has no -l)
 man -l ./u8hd_ja.1              # the Japanese page
@@ -274,7 +274,7 @@ and debug information. Remove `-s` if you want to run it in a debugger.
 | Linux (Debian 13, Ubuntu 26.04) | `make`, `make check` and `make test` all pass |
 | FreeBSD 15.1 | `make`, `make check` and `make test` all pass |
 | NetBSD 9.4 | `make`, `make check` and `make test` all pass |
-| Windows 11 (gcc 15.2 of MinGW-w64) | `gcc -O2 -o u8hd.exe u8hd.c`; t_u8hd.sh passed 40 tests, excluding locale-related tests |
+| Windows 11 (gcc 15.2 of MinGW-w64) | `gcc -O2 -static -s -o u8hd.exe u8hd.c`; t_u8hd.sh passed 41 tests, excluding locale-related tests |
 
 ## Author
 
@@ -420,7 +420,7 @@ ASCII のみのデータについては、jhd(1) を実際に走らせて、そ�
 ```sh
 make                            # → ./u8hd ができます
 make check                      # 構文チェック (-Wall -Wextra 込み)
-make test                       # tap 形式の回帰テスト (44 検査)
+make test                       # tap 形式の回帰テスト (45 検査)
 sudo make install               # 既定は /usr/local、PREFIX・DESTDIR 変更可
 man -l ./u8hd.1                 # 英語 man (BSD の man なら -l でローカル man を読む)
 man -l ./u8hd_ja.1              # 日本語 man
@@ -489,7 +489,7 @@ DLL である `KERNEL32.dll` と `msvcrt.dll` は使います)。
   バイト列は `printf` の 16 進エスケープ (`\xe6`)ではなく 8 進エスケープ
    (`\346`)で組み立てます。16 進エスケープは POSIX に無く、Debian の
   `/bin/sh` (dash)等では解釈されずにそのまま出力されてしまいます。
-  macOS 上の dash・bash・ksh で 44 検査すべてが通ることを確かめてあります。
+  macOS 上の dash・bash・ksh で 45 検査すべてが通ることを確かめてあります。
 - 文字を見る検査に使うロケールは `locale -a` を確認し、UTF-8 を名前に含むもの
   から順に実際に u8hd を走らせて確かめ、通るものを選びます。
   `C.UTF-8` という名前のロケールの無いシステムでも通ります。
@@ -521,7 +521,7 @@ DLL である `KERNEL32.dll` と `msvcrt.dll` は使います)。
 | Linux (Debian 13、Ubuntu 26.04) | `make` / `make check` / `make test` すべてパス |
 | FreeBSD 15.1 | `make` / `make check` / `make test` すべてパス |
 | NetBSD 9.4 | `make` / `make check` / `make test` すべてパス |
-| Windows 11 (MinGW-w64 の gcc 15.2) | `gcc -O2 -o u8hd.exe u8hd.c`。t_u8hd.sh の ロケール関係を除く 40 検査をパス。 |
+| Windows 11 (MinGW-w64 の gcc 15.2) | `gcc -O2 -static -s -o u8hd.exe u8hd.c`。t_u8hd.sh の ロケール関係を除く 41 検査をパス。 |
 
 ## ライセンス
 

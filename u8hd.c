@@ -107,7 +107,14 @@ static char rcsid[] =
 #include  <langinfo.h>			/*  nl_langinfo(), CODESET  */
 #endif
 
+/*
+ *  The buffers.  BSIZE is what a read of the file asks for; OSIZE is how many
+ *  characters of the dump go out at a time, which is one line for a terminal
+ *  and 16 kB for anything else.  Both are a power of two, as dmpall() counts
+ *  on a line that divides the block it was given.
+ */
 #define  BSIZE       16384		/*  input buffer size  */
+#define  OSIZE       16384		/*  output buffer size  */
 #define  DWIDTH         16		/*  a dump line, in all modes but -c  */
 #define  LWIDTH         64		/*  a dump line, in char mode  */
 #define  XWIDTH        128		/*  the widest line, the -c one with -w  */
@@ -144,8 +151,11 @@ static char rcsid[] =
 #endif
 
 static uint8_t	Buf[BSIZE];	/*  input buffer  */
+static uint8_t	Obuf[OSIZE];	/*  output buffer  */
 static uint8_t	Tbuf[XWIDTH];	/*  copy of the last dumped line  */
 static const uint8_t *Lbuf;	/*  last Dwidth bytes dumped  */
+static size_t		Olent;		/*  bytes the output buffer holds  */
+static int		Ttyout;		/*  the display is a terminal  */
 
 static const char	*Prgnam = "u8hd";
 static off_t		Offset;		/*  where the dump begins  */
@@ -183,7 +193,13 @@ static int		euclen(const uint8_t *p, int avail);
 static int		sjislen(const uint8_t *p, int avail);
 static int		utf8disp(const uint8_t *p, int len);
 static int		dispchar(unsigned long cp);
+static int		printable(int c);
 static void		setpend(const uint8_t *p, int size);
+static void		outflush(void);
+static void		outbyte(int c);
+static void		outwrite(const uint8_t *p, int n);
+static void		outfill(int c, int n);
+static void		outline(void);
 static void		putmb(const uint8_t *p, int len);
 static void		putspc(int n);
 static void		putoct(uint64_t value, int width);
@@ -533,6 +549,21 @@ dispchar(unsigned long cp)
 }
 
 /*
+ *  printable - can that seven bit byte stand in a column of characters
+ *
+ *  This is what isprint() answers, and the same in every locale: the space,
+ *  the letters, the digits and the punctuation between it and the delete.
+ *  isprint() itself is a call into the C library -- twenty ns of one on
+ *  Windows, which the ASCII of a file pays once for every byte of it --, so
+ *  the answer is written out here instead of asked for.
+ */
+static int
+printable(int c)
+{
+	return c >= ' ' && c < 0x7F;
+}
+
+/*
  *  setpend - keep the head of a character the line boundary cut
  */
 static void
@@ -543,6 +574,108 @@ setpend(const uint8_t *p, int size)
 	}
 	(void)memcpy(Pend, p, (size_t)size);
 	Pendlen = size;
+}
+
+/*
+ *  The output buffer.  A dumped byte of a file costs about five characters to
+ *  write, and every putchar() that writes one of them takes the lock of the
+ *  stream in the C library of Windows: fifty ns a character, which is the
+ *  thirty seconds that the hundred megabytes of a file took there.  The
+ *  library of a POSIX system adds the character to its own buffer with a test
+ *  of a pointer and is done in a tenth of that, which is why the same dump
+ *  read as if u8hd had been written for the other systems alone.  The
+ *  characters therefore gather here, and one fwrite() carries as many of them
+ *  as the buffer holds: two and a half seconds for the same file now, with a
+ *  thousand writes instead of five hundred million calls.
+ */
+
+/*
+ *  outflush - write what the buffer holds
+ */
+static void
+outflush(void)
+{
+	if (Olent != 0) {
+		(void)fwrite((const char *)Obuf, 1, Olent, stdout);
+		Olent = 0;
+	}
+}
+
+/*
+ *  outbyte - one character of the output
+ */
+static void
+outbyte(int c)
+{
+	if (Olent == OSIZE) {
+		outflush();
+	}
+	Obuf[Olent++] = (uint8_t)c;
+}
+
+/*
+ *  outwrite - n bytes of the output
+ */
+static void
+outwrite(const uint8_t *p, int n)
+{
+	int	chunk;
+
+	while (n > 0) {
+		chunk = (int)OSIZE - (int)Olent;
+		if (chunk == 0) {
+			outflush();
+			continue;
+		}
+		if (chunk > n) {
+			chunk = n;
+		}
+		(void)memcpy(Obuf + Olent, p, (size_t)chunk);
+		Olent += (size_t)chunk;
+		p += chunk;
+		n -= chunk;
+	}
+}
+
+/*
+ *  outfill - n copies of one character of the output
+ */
+static void
+outfill(int c, int n)
+{
+	int	chunk;
+
+	while (n > 0) {
+		chunk = (int)OSIZE - (int)Olent;
+		if (chunk == 0) {
+			outflush();
+			continue;
+		}
+		if (chunk > n) {
+			chunk = n;
+		}
+		(void)memset(Obuf + Olent, c, (size_t)chunk);
+		Olent += (size_t)chunk;
+		n -= chunk;
+	}
+}
+
+/*
+ *  outline - the line feed that ends a dumped line
+ *
+ *  The buffer holds what it has gathered until it is full, which is four
+ *  thousand times cheaper than the write of one character; a terminal is an
+ *  exception, for its reader would otherwise wait on a screenful of the dump.
+ *  A file and a pipe, which are what the speed of a dump is measured with,
+ *  keep the whole of the buffer to themselves.
+ */
+static void
+outline(void)
+{
+	outbyte('\n');
+	if (Ttyout) {
+		outflush();
+	}
 }
 
 /*
@@ -668,15 +801,15 @@ putmb(const uint8_t *p, int len)
 	int		n;
 
 	if (len == 1 && (*p & 0x80) == 0) {
-		putchar(isprint(*p) ? *p : '.');	/*  ASCII needs nobody  */
+		outbyte(printable(*p) ? *p : '.');	/*  ASCII needs nobody  */
 		return;
 	}
 	n = todisplay(out, (int)sizeof(out), p, len);
 	if (n <= 0) {
-		putchar('.');
+		outbyte('.');
 		return;
 	}
-	(void)fwrite((const char *)out, 1, (size_t)n, stdout);
+	outwrite(out, n);
 }
 
 /*
@@ -685,9 +818,7 @@ putmb(const uint8_t *p, int len)
 static void
 putspc(int n)
 {
-	while (n--) {
-		putchar(' ');
-	}
+	outfill(' ', n);
 }
 
 /*
@@ -699,7 +830,7 @@ putoct(uint64_t value, int width)
 	if (width > 1) {
 		putoct(value >> 3, width - 1);
 	}
-	putchar((int)(value & 0x7) + '0');
+	outbyte((int)(value & 0x7) + '0');
 }
 
 /*
@@ -715,7 +846,7 @@ puthex(uint64_t value, int width)
 	}
 	c = (int)(value & 0xf);
 	c += c <= 9 ? '0' : '7';
-	putchar(c);
+	outbyte(c);
 }
 
 /*
@@ -794,7 +925,7 @@ dmpmb(const uint8_t *base, int size)
 	while (size > 0) {
 		len = charlen(base, size);
 		if (len == 0) {
-			putchar('.');			/*  not a character  */
+			outbyte('.');			/*  not a character  */
 			++base;
 			--size;
 		} else if (len < 0) {
@@ -818,7 +949,7 @@ dmpascii(const uint8_t *base, int size)
 
 	while (size--) {
 		c = *base++;
-		putchar((c & 0x80) == 0 && isprint(c) ? c : '.');
+		outbyte((c & 0x80) == 0 && printable(c) ? c : '.');
 	}
 }
 
@@ -828,7 +959,7 @@ dmpascii(const uint8_t *base, int size)
 static void
 dmptext(const uint8_t *base, int size)
 {
-	putchar(' ');
+	outbyte(' ');
 	if (Mbflag) {
 		dmpmb(base, size);
 	} else {
@@ -843,7 +974,7 @@ static void
 octdmp0(const uint8_t *base, int size)
 {
 	while (size > 0) {
-		putchar(' ');
+		outbyte(' ');
 		putoct(((uint64_t)base[0] << 8) + base[1], 6);
 		base += 2;
 		size -= 2;
@@ -857,10 +988,10 @@ static void
 octdmp1(const uint8_t *base, int size, int adr)
 {
 	while (size--) {
-		putchar(' ');
+		outbyte(' ');
 		putoct(*base++, 3);
 		if (++adr % GROUP == 0 && adr < Dwidth) {
-			putchar(' ');
+			outbyte(' ');
 		}
 	}
 }
@@ -872,7 +1003,7 @@ static void
 octdmp2(const uint8_t *base, int size)
 {
 	while (size > 0) {
-		putchar(' ');
+		outbyte(' ');
 		putoct(((uint64_t)base[1] << 8) + base[0], 6);
 		base += 2;
 		size -= 2;
@@ -889,10 +1020,10 @@ static void
 hexdmp(const uint8_t *base, int size, int adr)
 {
 	while (size--) {
-		putchar(' ');
+		outbyte(' ');
 		puthex(*base++, 2);
 		if (++adr % GROUP == 0 && adr < Dwidth) {
-			putchar(' ');
+			outbyte(' ');
 		}
 	}
 }
@@ -924,12 +1055,12 @@ putpartial(const uint8_t *buf, int size)
 	(void)memcpy(tmp + n, buf, (size_t)k);
 	len = charlen(tmp, n + k);
 	if (len <= n) {
-		putchar('.');		/*  the tail did not belong to it  */
-		putchar('\n');
+		outbyte('.');		/*  the tail did not belong to it  */
+		outline();
 		return 0;
 	}
 	putmb(tmp, len);
-	putchar('\n');
+	outline();
 	return len - n;
 }
 
@@ -958,7 +1089,7 @@ dmpmode(const uint8_t *buf, int size, int adv)
 	blanks = cross > adv ? cross : adv;
 	lead = blanks - adv;
 	putaddr();
-	putchar(' ');
+	outbyte(' ');
 	buf += adv;
 	switch (Mode) {
 	case HEXDMP:				/*  hex dump with char column  */
@@ -1007,7 +1138,7 @@ dmpnl(int how)
 
 	if (how == LINECONT) {
 		if (pend == 0) {
-			putchar('\n');		/*  the line ends right here  */
+			outline();		/*  the line ends right here  */
 		}
 		return;		/*  else putpartial() ends the open line  */
 	}
@@ -1015,9 +1146,9 @@ dmpnl(int how)
 		return;				/*  the '*' follows at once  */
 	}
 	while (pend-- > 0) {
-		putchar('.');		/*  one dot for the byte left behind  */
+		outbyte('.');		/*  one dot for the byte left behind  */
 	}
-	putchar('\n');
+	outline();
 	Pendlen = 0;
 }
 
@@ -1056,8 +1187,8 @@ dmpall(const uint8_t *buf, int size)
 		if (!Vflag && chksame(buf, Lbuf, width)) {
 			if (!Putast) {
 				dmpnl(LINESKIP);
-				putchar('*');
-				putchar('\n');
+				outbyte('*');
+				outline();
 				Putast = 1;
 			}
 		} else {
@@ -1122,7 +1253,7 @@ dmpmain(void)
 	if (Putast) {
 		--Addr;
 		putaddr();
-		putchar('\n');
+		outline();
 	}
 	if (Pendlen != 0) {		/*  the very last line of all  */
 		dmpnl(LINEEND);
@@ -1252,6 +1383,7 @@ setkanji(int code, char opt)
 		return;
 	}
 	if (Incode != C_UTF8) {
+		outflush();
 		fputs(Prgnam, stderr);
 		fputs(": -e and -s cannot be used together (-", stderr);
 		fputc(opt, stderr);
@@ -1269,6 +1401,8 @@ setkanji(int code, char opt)
 static void
 usageput(FILE *fp)
 {
+	/*  whatever was dumped goes out before these words  */
+	outflush();
 	fputs("Usage: ", fp);
 	fputs(Prgnam, fp);
 	fputs(" [ -abcehOrsuvw ] [ <file> ] ", fp);
@@ -1300,7 +1434,8 @@ usage(void)
  *  that it stands apart from the lines of the options, which puttabstrlf
  *  has already moved aside.
  */
-#define puttabstrlf(s)	{putchar('\t'); fputs(s, stdout); putchar('\n');}
+#define puttabstrlf(s)	{outbyte('\t'); \
+	outwrite((const uint8_t *)(s), (int)strlen(s)); outbyte('\n');}
 
 static NORETURN void
 helput(void)
@@ -1338,6 +1473,7 @@ helput(void)
 static NORETURN void
 noconv(const char *name)
 {
+	outflush();
 	fputs(Prgnam, stderr);
 	fputs(": ", stderr);
 	fputs(name, stderr);
@@ -1356,6 +1492,7 @@ noconv(const char *name)
 static NORETURN void
 toobig(void)
 {
+	outflush();
 	fputs(Prgnam, stderr);
 	fputs(": Offset too large!\n", stderr);
 	exit(EXIT_FAILURE);
@@ -1367,6 +1504,7 @@ toobig(void)
 static NORETURN void
 badend(void)
 {
+	outflush();
 	fputs(Prgnam, stderr);
 	fputs(": The end of the range is behind its start!\n", stderr);
 	exit(EXIT_FAILURE);
@@ -1375,6 +1513,7 @@ badend(void)
 static NORETURN void
 no_open(const char *name)
 {
+	outflush();
 	fputs(Prgnam, stderr);
 	fputs(": ", stderr);
 	fputs(name, stderr);
@@ -1576,12 +1715,15 @@ main(int argc, char **argv)
 	int	file;
 
 	Prgnam = setname(argv[0]);
+	(void)atexit(outflush);		/*  the last of the buffer goes out  */
+	Ttyout = isatty(fileno(stdout));	/*  a terminal is served line by line  */
 #ifdef  _WIN32
 	/*
 	 *  What the system can display is asked from the system itself in
 	 *  setcodeset(), so the C library is left at the C locale it starts
-	 *  in: that keeps isprint() to the seven bit ASCII which the column
-	 *  of a display that carries no characters shows.
+	 *  in: a locale of the environment would answer nothing that the code
+	 *  page does not, and it is printable() that knows the seven bit ASCII
+	 *  of a column that carries no characters.
 	 *
 	 *  Text mode is of no use for a dump, either: it makes one byte of
 	 *  the two that stand for a line of a file, which would move every
