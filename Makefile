@@ -73,7 +73,7 @@ install: install-prog install-man
 
 install-prog: $(PROG)
 	install -d $(DESTDIR)$(PREFIX)/bin
-	install -m 755 $(PROG) $(DESTDIR)$(PREFIX)/bin/$(PROG)
+	install -s -m 755 $(PROG) $(DESTDIR)$(PREFIX)/bin/$(PROG)
 
 install-man:
 	@set -e; $(MANPICK); \

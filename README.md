@@ -168,6 +168,7 @@ with what `jhd` itself prints.
 | ---- | ------- | - |
 | 2026-11-18 | v1.0 | Show UTF-8, based on 'jhd' |
 | 2026-11-27 | v1.1 | now compiles and runs on Windows |
+| 2026-11-29 | v1.2 | runs quicker on Windows |
 
 ## Contents
 
@@ -403,6 +404,7 @@ ASCII のみのデータについては、jhd(1) を実際に走らせて、そ�
 | ---- | --------- | ---- |
 | 2026-11-18 | v1.0 | jhd をベースに、UTF-8 表示対応 |
 | 2026-11-27 | v1.1 | Windows で動作するように修正 |
+| 2026-11-29 | v1.2 | Windows での動作速度の向上 |
 
 - 作者：民田 雅人 (Masato Minda) &lt;minmin@wide.ad.jp&gt;
 

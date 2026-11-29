@@ -1,4 +1,4 @@
-.TH U8HD 1 "2026-11-27"
+.TH U8HD 1 "2026-11-29"
 .SH NAME
 u8hd \- hexadecimal, octal, ascii and UTF-8 Japanese dump
 .SH SYNOPSIS
@@ -123,7 +123,7 @@ beginning of the file.  Both of its numbers take the \[aq]x\[aq], the
 .fi
 .in -4n
 .SH CODE SET CONVERSION
-libiconv(3) does the conversion of EUC-JP and Shift-JIS into UTF-8.  A
+iconv(3) does the conversion of EUC-JP and Shift-JIS into UTF-8.  A
 file that already is UTF-8 needs none, and no iconv descriptor is opened
 for it.  Bytes that make no character, and characters that cannot be
 converted, are shown as a dot.
