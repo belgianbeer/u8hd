@@ -4,7 +4,7 @@
  *    Written by Masato Minda <minmin@wide.ad.jp>
  *
  *    Created 2026-11-18  Version 1.0
- *    Updated 2026-11-29  Version 1.2
+ *    Updated 2026-12-04  Version 1.3
  *
  *  u8hd dumps a file in the very same layout the Japanese hex dump tool
  *  jhd(1) has always used, but the character column of the dump is built
@@ -54,7 +54,7 @@
  */
 
 static char rcsid[] =
-	"@(#)$Id: u8hd.c,v 1.2 2026/11/29 03:46:56 minmin Exp $";
+	"@(#)$Id: u8hd.c,v 1.3 2026/12/04 06:30:47 minmin Exp $";
 
 /*
  *  NORETURN - tell the compiler that a function never comes back
@@ -183,6 +183,7 @@ static iconv_t		Cvt = (iconv_t)-1;	/*  Incode into UTF-8  */
  *  function prototypes
  */
 static void		setcodeset(void);
+static int		ttyout(void);
 static void		openconv(void);
 static void		closeconv(void);
 static int		todisplay(uint8_t *out, int outsize,
@@ -241,6 +242,43 @@ static off_t		linestart(off_t addr);
 static int		parseargs(int argc, char **argv);
 
 /*
+ *  ttyout - does the display work like a terminal
+ *
+ *  The answer decides two things that cost time: whether the buffer of the
+ *  dump goes out a line at a time, and whether the display reads the code
+ *  page of a console or the UTF-8 of a file.  isatty() of the C library of
+ *  Windows says yes to the NUL that a redirect throws a dump away to, and
+ *  u8hd would then be served a write for every dumped line -- six million of
+ *  them for the hundred megabytes of a file, where a buffer of its own holds
+ *  them in a thousand -- and would convert every character of it for the
+ *  console that is not there at all.  What isatty() says of a file and of a
+ *  pipe stands here as elsewhere; what it says of a character device, the
+ *  console mode can deny.
+ */
+static int
+ttyout(void)
+{
+#ifdef  _WIN32
+	HANDLE	h = (HANDLE)_get_osfhandle(_fileno(stdout));
+	DWORD	mode;
+	int	tty = isatty(fileno(stdout));
+
+	/*
+	 *  Reading the NUL says that nothing is ready, which is what the
+	 *  library takes for a terminal; only a console answers a mode.  The
+	 *  pseudo terminal of Cygwin and MSYS travels as a pipe, and the
+	 *  library knows that one on its own.
+	 */
+	if (tty && GetFileType(h) == FILE_TYPE_CHAR && !GetConsoleMode(h, &mode)) {
+		tty = 0;
+	}
+	return tty;
+#else
+	return isatty(fileno(stdout));
+#endif
+}
+
+/*
  *  setcodeset - ask the system what it is able to display
  *
  *  The name of the code set is reduced to its letters and digits in lower
@@ -254,15 +292,15 @@ static int		parseargs(int argc, char **argv);
  *  Windows has no nl_langinfo() to ask this of, and its C library reads the
  *  environment of no LANG at all; it says the same thing in another way.
  *  What it shows of the bytes a program writes follows the code page the
- *  console works in, and nothing at all decodes them where a file or a pipe
- *  is written to.  The code page of the console therefore decides there,
- *  and Outcp keeps it for todisplay() to write the characters in that very
- *  code page; a file or a pipe is left at UTF-8, which is what u8hd is
- *  named for.  A code page of two or three bytes to a character -- the
- *  Japanese, Chinese and Korean ones -- carries the characters as UTF-8
- *  does, so the column holds them for it as well; a code page of one byte
- *  to a character can hold neither, and leaves the column at ASCII, as the
- *  C locale does.
+ *  console works in, and nothing at all decodes them where a file, a pipe or
+ *  the NUL of a redirect is written to.  The code page of the console
+ *  therefore decides there, and Outcp keeps it for todisplay() to write the
+ *  characters in that very code page; a file, a pipe and NUL are left at
+ *  UTF-8, which is what u8hd is named for.  A code page of two or three
+ *  bytes to a character -- the Japanese, Chinese and Korean ones -- carries
+ *  the characters as UTF-8 does, so the column holds them for it as well; a
+ *  code page of one byte to a character can hold neither, and leaves the
+ *  column at ASCII, as the C locale does.
  */
 static void
 setcodeset(void)
@@ -271,8 +309,11 @@ setcodeset(void)
 	unsigned int	cp;
 	CPINFO		info;
 
-	cp = isatty(fileno(stdout)) ? (unsigned int)GetConsoleOutputCP()
+	cp = ttyout() ? (unsigned int)GetConsoleOutputCP()
 	    : (unsigned int)CP_UTF8;
+	if (cp == 0) {
+		cp = (unsigned int)CP_UTF8;	/*  a terminal with no console  */
+	}
 	Outcp = cp;
 	/*
 	 *  CP_UTF8 needs no asking, GetCPInfo() says how many bytes a
@@ -666,8 +707,8 @@ outfill(int c, int n)
  *  The buffer holds what it has gathered until it is full, which is four
  *  thousand times cheaper than the write of one character; a terminal is an
  *  exception, for its reader would otherwise wait on a screenful of the dump.
- *  A file and a pipe, which are what the speed of a dump is measured with,
- *  keep the whole of the buffer to themselves.
+ *  A file, a pipe and NUL, which are what the speed of a dump is measured
+ *  with, keep the whole of the buffer to themselves.
  */
 static void
 outline(void)
@@ -1716,7 +1757,7 @@ main(int argc, char **argv)
 
 	Prgnam = setname(argv[0]);
 	(void)atexit(outflush);		/*  the last of the buffer goes out  */
-	Ttyout = isatty(fileno(stdout));	/*  a terminal is served line by line  */
+	Ttyout = ttyout();		/*  a terminal is served line by line  */
 #ifdef  _WIN32
 	/*
 	 *  What the system can display is asked from the system itself in
@@ -1729,13 +1770,14 @@ main(int argc, char **argv)
 	 *  the two that stand for a line of a file, which would move every
 	 *  address that follows them.  The standard input is therefore taken
 	 *  as binary here, and the files fopen() opens below are told to be.
-	 *  Where the display is a file or a pipe, it is taken as binary as
-	 *  well, so that a dumped line ends with the one line feed every
-	 *  other system writes; a console is left in text mode, which is the
-	 *  line end it wants.
+	 *  Where the display is no console -- a file, a pipe, or the NUL that
+	 *  a redirect throws a dump away to -- it is taken as binary as well,
+	 *  so that a dumped line ends with the one line feed every other
+	 *  system writes; a console is left in text mode, which is the line
+	 *  end it wants.
 	 */
 	(void)_setmode(_fileno(stdin), _O_BINARY);
-	if (!isatty(fileno(stdout))) {
+	if (!ttyout()) {
 		(void)_setmode(_fileno(stdout), _O_BINARY);
 	}
 #else

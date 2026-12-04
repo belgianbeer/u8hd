@@ -83,11 +83,11 @@ On Windows the same two jobs are done by the system: `MultiByteToWideChar()`
 and `WideCharToMultiByte()` convert between code pages, and the code page of
 the console says what the terminal shows.  A console that works in Shift-JIS,
 which is what a Japanese Windows starts with, is therefore given the
-characters in Shift-JIS, and a file or a pipe — where nothing decodes the
-bytes but the program that reads them afterwards — is given UTF-8.  `-u` asks
-for UTF-8 wherever the dump goes, which is what a console in code page 65001
-(`chcp 65001`) wants.  What the code page of the display has no room for is
-shown as a dot, as it is elsewhere.
+characters in Shift-JIS, and a file, a pipe or the NUL that a redirect throws
+the dump away to — where nothing decodes the bytes but the program that reads
+them afterwards — is given UTF-8.  `-u` asks for UTF-8 wherever the dump goes,
+which is what a console in code page 65001 (`chcp 65001`) wants.  What the code
+page of the display has no room for is shown as a dot, as it is elsewhere.
 
 ## Options
 
@@ -169,6 +169,7 @@ with what `jhd` itself prints.
 | 2026-11-18 | v1.0 | Show UTF-8, based on 'jhd' |
 | 2026-11-27 | v1.1 | now compiles and runs on Windows |
 | 2026-11-29 | v1.2 | runs quicker on Windows |
+| 2026-12-04 | v1.3 | Improved output for NUL on Windows |
 
 ## Contents
 
@@ -243,7 +244,7 @@ and debug information. Remove `-s` if you want to run it in a debugger.
   with octal (`\346`) rather than hexadecimal (`\xe6`) `printf` escapes: the
   latter are not in POSIX, and dash — the shell behind `/bin/sh` on Debian —
   copies them to its output unparsed, which is what made `make test` fail
-  there.  All 44 checks pass under dash, bash and ksh.
+  there.  All 45 checks pass under dash, bash and ksh.
 - The locale the character checks need is found by walking `locale -a`,
   trying every name that says UTF-8 and asking `u8hd` itself whether the
   characters come out, so a system without a locale named `C.UTF-8` is
@@ -259,6 +260,11 @@ and debug information. Remove `-s` if you want to run it in a debugger.
   `MultiByteToWideChar()` and `WideCharToMultiByte()` are used instead of
   `iconv()`. For display, the console's code page is checked instead of the
   locale. These are handled using `#ifdef _WIN32`.
+- Whether the display is a terminal is asked of `isatty()` everywhere else,
+  but the C library of Windows answers yes for the `NUL` device too, which
+  would give a dump thrown away to `NUL` a write for every line and the code
+  page of a console that is not there at all.  `GetFileType()` and
+  `GetConsoleMode()` are what tell a console from it.
 - Similarly, since `off_t` in the Windows C library is 32-bit,
   `_FILE_OFFSET_BITS` is defined as 64 before the first include statement.
 - Because the newline character in standard Windows text is 2 bytes (CR LF),
@@ -323,7 +329,7 @@ $ u8hd sample
 - 端末への表示文字種はロケールから決めます (jhd が参照していた環境変数 `TTYPE` は使いません)。
 - Windows ではロケールの代替として、**出力先のコードページ**を使用します：
   コンソールならそのコードページ (`GetConsoleOutputCP()`) で
-  表示し、ファイルやパイプなら UTF-8 にします。日本語版 Windows の既定の
+  表示し、ファイル・パイプ・`NUL` なら UTF-8 にします。日本語版 Windows の既定の
   コードページ (932) のコンソールなら Shift-JIS で、`chcp 65001` や
   `-u` なら UTF-8 で表示します。コードページに収まらない文字は他の場合と
   同じく `.` です。
@@ -405,6 +411,7 @@ ASCII のみのデータについては、jhd(1) を実際に走らせて、そ�
 | 2026-11-18 | v1.0 | jhd をベースに、UTF-8 表示対応 |
 | 2026-11-27 | v1.1 | Windows で動作するように修正 |
 | 2026-11-29 | v1.2 | Windows での動作速度の向上 |
+| 2026-12-04 | v1.3 | Windows での NUL への出力の改善 |
 
 - 作者：民田 雅人 (Masato Minda) &lt;minmin@wide.ad.jp&gt;
 
@@ -508,6 +515,10 @@ DLL である `KERNEL32.dll` と `msvcrt.dll` は使います)。
   `MultiByteToWideChar()` と `WideCharToMultiByte()`、を使っています。
   表示についてはロケールの代わりにコンソールのコードページを確認します。
   これらについては `#ifdef _WIN32` で切り分けています。
+- 表示先が端末かどうかは `isatty()` で調べますが、Windows の C ライブラリは
+  `NUL` に対しても「端末である」と答えます。そのままでは `> NUL` へ捨てたダンプが
+  1 行ごとに書き出し、存在しないコンソールのコードページへ変換しようとして
+  遅くなります。`GetFileType()` と `GetConsoleMode()` でコンソールを区別しています。
 - 同じく Windows の C ライブラリで `off_t` は 32 ビットなので、最初の
   include より前に `_FILE_OFFSET_BITS` を 64 と定義しています。
 - Windows の標準テキストでは改行コードが CR LF の2バイトであるため、
